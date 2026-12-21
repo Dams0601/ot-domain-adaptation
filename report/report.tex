@@ -1,0 +1,221 @@
+\documentclass[11pt,a4paper]{article}
+\usepackage[T1]{fontenc}
+\usepackage[utf8]{inputenc}
+\usepackage[english]{babel}
+\usepackage{lmodern}
+\usepackage{microtype}
+\usepackage[a4paper,margin=2cm]{geometry}
+\usepackage{amsmath,amssymb}
+\usepackage{booktabs,tabularx,float}
+\usepackage{graphicx}
+\usepackage[font=small,labelfont=bf]{caption}
+\usepackage{enumitem}
+\usepackage{xcolor}
+\usepackage[hidelinks]{hyperref}
+\usepackage{titlesec}
+
+\graphicspath{{figures/}}
+\titlespacing*{\section}{0pt}{1.0ex plus .4ex}{0.5ex}
+\setlist{nosep,leftmargin=1.2em}
+\setlength{\parskip}{0.15em}
+\setlength{\intextsep}{5pt plus 2pt}
+\setlength{\textfloatsep}{7pt plus 2pt}
+\setlength{\abovecaptionskip}{3pt}
+\newcommand{\pmci}[2]{$#1 \pm #2$}
+\newcommand{\code}[1]{\texttt{#1}}
+
+\begin{document}
+
+\begin{titlepage}
+  \centering
+  \vspace*{3cm}
+  {\large Personal project --- \textit{Optimal transport for domain adaptation}\par}
+  \vspace{1.5cm}
+  {\LARGE\bfseries When does optimal transport help\\[0.3em]
+   unsupervised domain adaptation?\par}
+  \vspace{0.8cm}
+  {\large Exact, entropic and class-regularised OT\\ on rotated two moons and MNIST $\to$ USPS\par}
+  \vspace{1.5cm}
+  {\large Damien Roy\par}
+  \vfill
+  {Master IASD --- December 2026\par}
+  {\small Code and results: repository \texttt{ot-domain-adaptation}\par}
+\end{titlepage}
+
+\section{Question}
+
+In unsupervised domain adaptation we observe labelled source samples $(x_i, y_i)_{i \le n_s}$ and unlabelled target
+samples $(x'_j)_{j \le n_t}$ drawn from a different distribution. Courty et al.\ \cite{courty2017} propose to compute an
+optimal transport (OT) plan between the two empirical measures, move the source points onto the target, and train the
+classifier on the moved points with their source labels. Entropic regularisation \cite{cuturi2013,peyre2019} makes the
+plan cheaper and smoother, at the price of a parameter $\varepsilon$ that must be chosen \emph{without} target labels.
+\textbf{Question: when does OT alignment improve a source classifier on a shifted target, and can $\varepsilon$ be
+chosen without target labels?} We compare no adaptation, exact OT, entropic OT and class-regularised OT with the POT
+library \cite{flamary2021}, the same 1-NN classifier for all, on a controlled shift (rotated two moons) and a real one
+(MNIST $\to$ USPS).
+
+\textbf{Findings} (10 seeds; 95\,\% intervals, paired with no adaptation, in Tables~\ref{tab:moons}
+and~\ref{tab:digits}). (i) OT helps only for medium shifts: on two moons it gains \pmci{+30.1}{3.5} points at
+60$^\circ$, but loses \pmci{4.7}{0.8} at 30$^\circ$ (exact OT) and reaches only chance level at 90$^\circ$.
+(ii) Target class imbalance breaks it: with a 90/10 target, balanced accuracy falls \pmci{14.2}{1.5} points below no
+adaptation. (iii) On MNIST $\to$ USPS, exact and entropic OT hurt on every seed; only class-regularised OT helps,
+by \pmci{+3.3}{2.0} points of balanced accuracy. (iv) The weak point is the choice of $\varepsilon$: the
+reverse-validation rule we fixed in advance picks the smallest $\varepsilon$ of the grid on every seed, and its score
+decreases with $\varepsilon$ while test accuracy peaks at $\varepsilon = 0.1$.
+
+\section{Method}
+
+\textbf{Exact and entropic OT.} With uniform weights $a = \mathbf 1/n_s$, $b = \mathbf 1/n_t$ and cost
+$C_{ij} = \|x_i - x'_j\|^2 / \operatorname{median}(\|x_k - x'_l\|^2)$, exact OT (\code{emd}) solves the linear program
+\begin{equation}
+  \min_{P \in U(a,b)} \langle C, P \rangle, \qquad U(a,b) = \{P \ge 0 : P\mathbf 1 = a,\ P^\top \mathbf 1 = b\}.
+\end{equation}
+Entropic OT (\code{sinkhorn}) adds $-\varepsilon H(P)$ with $H(P) = -\sum_{ij} P_{ij}(\log P_{ij} - 1)$; its solution
+$P_\varepsilon = \operatorname{diag}(u)\, e^{-C/\varepsilon} \operatorname{diag}(v)$ is computed by Sinkhorn iterations
+\cite{cuturi2013}. As $\varepsilon \to 0$, $P_\varepsilon$ tends to an exact plan; as $\varepsilon \to \infty$, to the
+independent plan $a b^\top$, which sends every source point to the target mean. Dividing the cost by its median gives
+$\varepsilon$ the same meaning on both datasets.
+
+\textbf{Class regularisation.} \code{sinkhorn\_lpl1} \cite{courty2017} adds
+$\eta \sum_j \sum_c \|P_{I_c, j}\|_{1/2}$, where $I_c$ indexes the source points of class $c$: each target point is
+pushed to receive mass from a single source class. It is the only method that reads the source labels during transport;
+no method ever reads target labels.
+
+\textbf{Adaptation.} Each source point is moved by the barycentric map
+$\hat T(x_i) = n_s \sum_j P_{ij}\, x'_j$, and a 1-NN classifier is trained on $(\hat T(x_i), y_i)$, then evaluated on
+held-out target points. 1-NN has no hyperparameter, so differences come from the adaptation only.
+
+\textbf{Choosing $\varepsilon$ without target labels.} We fix in advance a reverse-validation rule \cite{zhong2010}:
+on two source folds, adapt the training fold onto the target, pseudo-label the target with 1-NN, adapt the
+pseudo-labelled target back onto the training fold, and score 1-NN on the held-out source fold. The grids
+($\varepsilon$ from 0.01 to 1, $\eta \in \{0.01, 0.1, 1\}$) are written in the configuration files before running.
+
+\textbf{Checked properties.} The 53 tests check the mathematical properties the method relies on: plans satisfy their
+marginals; the exact plan has at most $n_s + n_t - 1$ non-zero entries; $\langle C, P_\varepsilon\rangle \ge
+\langle C, P_0\rangle$ and decreases to it as $\varepsilon \to 0$; for a translated target, exact OT recovers the
+translation to $10^{-10}$; changing the test labels does not change the selected hyperparameters.
+
+\section{Protocol}
+
+\textbf{Two moons.} Source: 300 points of \code{make\_moons} (noise 0.1). Target: an \emph{independent} draw rotated
+by $\theta \in \{0^\circ, 15^\circ, \dots, 90^\circ\}$ around the centre of the distribution, 300 unlabelled points for
+adaptation and 1{,}000 points for testing. Imbalance: $\theta = 30^\circ$, share of class 0 in the target from 50 to
+90\,\%, source at 50\,\%.
+
+\textbf{MNIST $\to$ USPS.} MNIST resized to $16 \times 16$; 2{,}000 source images, 1{,}800 USPS images for adaptation
+and 1{,}800 disjoint USPS images for testing; PCA with 50 components fitted on source and adaptation target, never on
+the test target. MNIST digits keep a margin after resizing and stay smaller than USPS digits; this is part of the shift
+and is not corrected.
+
+\textbf{Statistics.} 10 seeds per condition; all methods see the same draws. We report means with Student 95\,\%
+intervals ($t_{0.975,9} = 2.262$), and gains as \emph{paired} intervals on the seed-by-seed difference with no
+adaptation, which removes the variance due to the draw. Test labels are read once, after selection.
+
+\section{Results}
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{moons.pdf}
+\caption{Rotated two moons, target test set, mean and 95\,\% interval over 10 seeds. (a) Accuracy against the rotation
+of the target. (b) Balanced accuracy against target class imbalance, at $30^\circ$.}
+\label{fig:moons}
+\end{figure}
+
+\begin{table}[t]
+\centering\footnotesize
+\caption{Rotated two moons, target test accuracy (\%), mean $\pm$ 95\,\% interval over 10 seeds. $\Delta$: paired gain
+over no adaptation, mean $\pm$ 95\,\% interval.}
+\label{tab:moons}
+\setlength{\tabcolsep}{5pt}
+\begin{tabular}{l c cc cc cc}
+\toprule
+ & none & \multicolumn{2}{c}{EMD} & \multicolumn{2}{c}{Sinkhorn} & \multicolumn{2}{c}{Sinkhorn + class reg.} \\
+\cmidrule(lr){3-4}\cmidrule(lr){5-6}\cmidrule(lr){7-8}
+$\theta$ & acc. & acc. & $\Delta$ & acc. & $\Delta$ & acc. & $\Delta$ \\
+\midrule
+$15^\circ$ & $99.1 \pm 0.3$ & $96.2 \pm 0.5$ & $-2.9 \pm 0.7$ & $99.0 \pm 0.6$ & $-0.1 \pm 0.6$ & $98.6 \pm 1.0$ & $-0.5 \pm 1.0$ \\
+$30^\circ$ & $93.8 \pm 0.9$ & $89.1 \pm 0.8$ & $-4.7 \pm 0.8$ & $90.5 \pm 1.4$ & $-3.4 \pm 1.4$ & $92.1 \pm 2.1$ & $-1.7 \pm 2.2$ \\
+$45^\circ$ & $74.2 \pm 2.9$ & $80.8 \pm 1.1$ & $+6.6 \pm 3.4$ & $83.6 \pm 1.5$ & $+9.4 \pm 2.3$ & $82.7 \pm 1.6$ & $+8.4 \pm 2.0$ \\
+$60^\circ$ & $45.1 \pm 3.1$ & $71.4 \pm 0.8$ & $+26.3 \pm 3.7$ & $75.2 \pm 1.7$ & $\mathbf{+30.1 \pm 3.5}$ & $74.9 \pm 1.3$ & $+29.8 \pm 3.5$ \\
+$75^\circ$ & $25.4 \pm 1.5$ & $61.1 \pm 1.4$ & $+35.6 \pm 2.0$ & $64.5 \pm 1.8$ & $+39.1 \pm 1.5$ & $63.7 \pm 1.8$ & $+38.2 \pm 1.9$ \\
+$90^\circ$ & $18.0 \pm 0.9$ & $50.3 \pm 1.0$ & $+32.4 \pm 1.5$ & $51.6 \pm 2.3$ & $+33.6 \pm 2.1$ & $52.2 \pm 1.6$ & $+34.2 \pm 1.6$ \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{Rotation} (Figure~\ref{fig:moons}a, Table~\ref{tab:moons}). Three regimes appear. For small shifts OT hurts:
+at $30^\circ$ exact OT loses \pmci{4.7}{0.8} points and is below no adaptation on all 10 seeds, because matching two
+independent noisy samples moves points more than the shift itself. For medium shifts it helps strongly: at $60^\circ$
+Sinkhorn reaches 75.2\,\% against 45.1\,\%, and entropic OT is slightly better than exact OT, which fits the sample
+noise. At $90^\circ$ every OT method is at chance: the quadratic cost favours short displacements, so half of each moon
+is transported onto the other class (without adaptation the classes are swapped, hence 18\,\%).
+
+\textbf{Class imbalance} (Figure~\ref{fig:moons}b). OT must transport all the mass: with a 50/50 source and a 90/10
+target, part of class 1 is necessarily sent onto class 0. Sinkhorn's balanced accuracy falls from 90.5 to 79.2\,\%,
+\pmci{14.2}{1.5} points below no adaptation, which stays at 93--94\,\%. The class penalty does not help, since the
+marginal constraint, not the matching, is at fault.
+
+\begin{figure}[t]
+\centering
+\includegraphics[width=\textwidth]{digits.pdf}
+\caption{MNIST $\to$ USPS, 10 seeds. (a) Target test accuracy; bar: mean, whiskers: 95\,\% interval. (b) Sinkhorn for
+each fixed $\varepsilon$: reverse-validation score (used for selection) and target test accuracy (oracle, diagnostic
+only), mean and 95\,\% interval; dashed: no adaptation.}
+\label{fig:digits}
+\end{figure}
+
+\begin{table}[t]
+\centering\footnotesize
+\caption{MNIST $\to$ USPS, target test set (\%), mean $\pm$ 95\,\% interval over 10 seeds. $\Delta$: paired gain over
+no adaptation. Wins: seeds where accuracy beats no adaptation. Hyperparameters chosen by reverse validation.}
+\label{tab:digits}
+\begin{tabular}{l cc cc c l}
+\toprule
+ & accuracy & $\Delta$ & balanced acc. & $\Delta$ & wins & selected \\
+\midrule
+no adaptation         & $66.8 \pm 0.6$ &                 & $63.0 \pm 0.6$ &                 &       & \\
+EMD                   & $47.9 \pm 1.3$ & $-18.8 \pm 1.4$ & $46.3 \pm 1.0$ & $-16.7 \pm 1.3$ & 0/10 & \\
+Sinkhorn              & $50.7 \pm 1.1$ & $-16.1 \pm 0.9$ & $49.3 \pm 0.9$ & $-13.7 \pm 0.8$ & 0/10 & $\varepsilon = 0.01$ (10/10) \\
+Sinkhorn + class reg. & $67.5 \pm 2.0$ & $+0.8 \pm 1.9$  & $66.4 \pm 1.9$ & $\mathbf{+3.3 \pm 2.0}$ & 6/10 & $\varepsilon = 0.1$, $\eta = 0.1$ (10/10) \\
+\bottomrule
+\end{tabular}
+\end{table}
+
+\textbf{MNIST $\to$ USPS} (Figure~\ref{fig:digits}a, Table~\ref{tab:digits}). Exact and entropic OT degrade accuracy on
+every seed. Class-regularised OT is the only method that helps: \pmci{+3.3}{2.0} points of balanced accuracy (better on
+8 seeds out of 10), while its accuracy gain is not significant. On a diagnostic draw, exact OT matches identical digits
+for only 47\,\% of the mass, while class proportions would allow 91\,\%: the Euclidean distance between PCA pixel
+features does not bring the same digit together across domains, and the class penalty is what repairs the matching.
+
+\textbf{Choice of $\varepsilon$} (Figure~\ref{fig:digits}b). Reverse validation selected $\varepsilon = 0.03$, the
+smallest value, when the grid started there; after adding 0.01 to test the boundary, it selected 0.01 on all 10 seeds,
+and Sinkhorn fell from 56.9 to 50.7\,\%. The oracle sweep explains why: the selection score decreases from 76.0 to
+34.2 as $\varepsilon$ grows, while test accuracy peaks at \pmci{65.0}{1.4}\,\% for $\varepsilon = 0.1$. A sharp plan
+is nearly a permutation, so the round trip source $\to$ target $\to$ source is easy to invert and scores well even when
+it matches the wrong classes. Even the oracle $\varepsilon$ stays below no adaptation (66.8\,\%).
+
+\section{Limitations}
+
+Reverse validation rewards reversibility rather than correct class matching; it can also be fooled by a class swap
+that the return trip swaps back, as at large rotations. On two moons, $\eta$ is also selected at the lowest value of
+its grid on most seeds. We use one classifier (1-NN) and one representation (PCA of pixels); features learnt by a
+network on the source would likely make the transport cost more meaningful. The oracle sweep reads test labels and is
+used for diagnosis only: no headline number depends on it.
+
+\section{Conclusion}
+
+OT alignment is not a free improvement. It helps for medium geometric shifts, hurts for small ones and under label
+shift, and on real digits only its class-regularised variant helps, modestly. The practical bottleneck is model
+selection without target labels: the rule we fixed in advance selects the worst $\varepsilon$ of the grid. Selection
+criteria that measure class consistency rather than reversibility, and unbalanced OT for label shift, are natural next
+steps.
+
+\begin{thebibliography}{10}\setlength{\itemsep}{0pt}
+\bibitem{courty2017} N. Courty, R. Flamary, D. Tuia, A. Rakotomamonjy. Optimal transport for domain adaptation. \textit{IEEE TPAMI}, 2017.
+\bibitem{cuturi2013} M. Cuturi. Sinkhorn distances: lightspeed computation of optimal transport. \textit{NeurIPS}, 2013.
+\bibitem{flamary2021} R. Flamary et al. POT: Python Optimal Transport. \textit{JMLR}, 2021.
+\bibitem{peyre2019} G. Peyré, M. Cuturi. Computational optimal transport. \textit{Foundations and Trends in Machine Learning}, 2019.
+\bibitem{zhong2010} E. Zhong, W. Fan, Q. Yang, O. Verscheure, J. Ren. Cross validation framework to choose amongst models and datasets for transfer learning. \textit{ECML PKDD}, 2010.
+\end{thebibliography}
+
+\end{document}

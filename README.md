@@ -3,7 +3,7 @@
 **Question.** Does aligning a labelled source onto an unlabelled, shifted target with optimal transport (OT) improve a classifier, and how should the entropic regularisation ε be chosen without target labels?
 **Answer.** On rotated two-moons, OT gains up to **+30.1 ± 3.5 pts** at 60° but hurts below 45° and under target class imbalance; on MNIST → USPS only class-regularised OT helps (**+3.3 ± 2.0 pts balanced accuracy**), and reverse validation systematically picks too small an ε (10 seeds, 95% CIs).
 
-Report: [`report/report.pdf`](report/report.pdf) (3 pages).
+Report: [`report/report.pdf`](report/report.pdf) (title page + 3 pages).
 
 ## Setup
 
@@ -22,6 +22,8 @@ python scripts/run_experiment.py configs/digits.json            # ~7 min, downlo
 python scripts/sensitivity.py       # oracle ε sweep on digits (diagnostic only)
 python scripts/summarize.py         # Markdown tables: mean ± 95% CI, paired gains
 python scripts/make_figures.py      # results/*.png
+python report/make_figures.py       # report/figures/*.pdf
+cd report && latexmk -pdf report.tex   # report/report.pdf (needs TeX Live)
 ```
 
 `--jobs N` sets the number of worker processes. Each experiment writes one CSV in `results/`, one row per (condition, seed, method). Figures and tables are regenerated from these CSVs without recomputing anything.
@@ -116,7 +118,7 @@ src/otda/adapt.py           transport and hyperparameter selection
 src/otda/evaluate.py        measurement on the target test set
 src/otda/stats.py           Student and paired confidence intervals
 tests/                      pytest
-report/                     report (Typst source and PDF)
+report/                     report: LaTeX source, figure script, PDF
 ```
 
 ## References
