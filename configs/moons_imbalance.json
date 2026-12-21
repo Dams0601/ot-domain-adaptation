@@ -1,0 +1,17 @@
+{
+  "dataset": "moons",
+  "seeds": [0, 1, 2, 3, 4, 5, 6, 7, 8, 9],
+  "conditions": [
+    {"angle_deg": 30, "target_class_counts": [150, 150]},
+    {"angle_deg": 30, "target_class_counts": [180, 120]},
+    {"angle_deg": 30, "target_class_counts": [210, 90]},
+    {"angle_deg": 30, "target_class_counts": [240, 60]},
+    {"angle_deg": 30, "target_class_counts": [270, 30]}
+  ],
+  "grids": {
+    "none": {},
+    "emd": {},
+    "sinkhorn": {"reg_e": [0.01, 0.03, 0.1, 0.3]},
+    "sinkhorn_lpl1": {"reg_e": [0.03, 0.1, 0.3], "reg_cl": [0.01, 0.1, 1.0]}
+  }
+}
