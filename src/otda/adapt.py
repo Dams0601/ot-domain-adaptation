@@ -20,6 +20,27 @@ def make_classifier() -> KNeighborsClassifier:
     return KNeighborsClassifier(n_neighbors=1)
 
 
+def make_transport(method: str, **params: float):
+    """Objet ot.da non ajusté pour `method` (hors "none"), avec les réglages du projet.
+
+    Le coût est divisé par sa médiane : `reg_e` a le même sens d'un jeu de données à l'autre.
+    Exposé séparément pour que les tests puissent inspecter le plan (`coupling_`, `cost_`).
+    """
+    if method == "emd":
+        model = ot.da.EMDTransport(norm="median", max_iter=1_000_000, **params)
+    elif method == "sinkhorn":
+        # Le défaut de POT, out_of_sample_map="continuous", impose "sinkhorn_log" : même
+        # plan ici, mais environ 15 fois plus lent.
+        model = ot.da.SinkhornTransport(
+            norm="median", method="sinkhorn", out_of_sample_map="ferradans", **params
+        )
+    elif method == "sinkhorn_lpl1":
+        model = ot.da.SinkhornLpl1Transport(norm="median", **params)
+    else:
+        raise ValueError(f"méthode inconnue : {method!r} (choix : {METHODS})")
+    return model
+
+
 def transport_source(
     Xs: np.ndarray, ys: np.ndarray, Xt: np.ndarray, method: str, **params: float
 ) -> np.ndarray:
@@ -35,18 +56,7 @@ def transport_source(
     """
     if method == "none":
         return Xs
-    if method == "emd":
-        model = ot.da.EMDTransport(norm="median", max_iter=1_000_000, **params)
-    elif method == "sinkhorn":
-        # Le défaut de POT, out_of_sample_map="continuous", impose "sinkhorn_log" : même
-        # plan ici, mais environ 15 fois plus lent.
-        model = ot.da.SinkhornTransport(
-            norm="median", method="sinkhorn", out_of_sample_map="ferradans", **params
-        )
-    elif method == "sinkhorn_lpl1":
-        model = ot.da.SinkhornLpl1Transport(norm="median", **params)
-    else:
-        raise ValueError(f"méthode inconnue : {method!r} (choix : {METHODS})")
+    model = make_transport(method, **params)
 
     with warnings.catch_warnings():
         # Aux petites régularisations, Sinkhorn atteint son nombre maximal d'itérations :

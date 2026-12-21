@@ -22,6 +22,7 @@ sys.path.insert(0, str(ROOT / "src"))
 from otda.data import load_digits_raw, make_mnist_usps, make_rotated_moons  # noqa: E402
 from otda.evaluate import evaluate_method  # noqa: E402
 from otda.features import reduce_pca  # noqa: E402
+from otda.stats import mean_ci  # noqa: E402
 
 DATA_DIR = str(ROOT / "data")
 
@@ -79,10 +80,12 @@ def main() -> None:
         groups[row["condition"], row["method"]].append(
             (row["accuracy"], row["balanced_accuracy"])
         )
-    print(f"{'condition':<56}{'méthode':<15}{'accuracy':<16}balanced accuracy")
+    print(f"{'condition':<56}{'méthode':<15}{'accuracy (IC 95 %)':<20}balanced accuracy")
     for (condition, method), values in groups.items():
-        (acc, bal), (sd_acc, sd_bal) = np.mean(values, axis=0), np.std(values, axis=0, ddof=1)
-        print(f"{condition:<56}{method:<15}{acc:.3f} ± {sd_acc:.3f}   {bal:.3f} ± {sd_bal:.3f}")
+        values = np.array(values)
+        acc, h_acc = mean_ci(values[:, 0])
+        bal, h_bal = mean_ci(values[:, 1])
+        print(f"{condition:<56}{method:<15}{acc:.3f} ± {h_acc:.3f}       {bal:.3f} ± {h_bal:.3f}")
     print(f"{len(rows)} lignes -> {out.relative_to(ROOT)} ({time.time() - debut:.0f} s)")
 
 

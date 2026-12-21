@@ -1,109 +1,127 @@
-# Adaptation de domaine par transport optimal
+# Optimal transport for unsupervised domain adaptation
 
-On dispose d'une **source** étiquetée et d'une **cible** sans étiquettes, dont la loi est
-différente. On déplace la source sur la cible par transport optimal (OT), puis on entraîne
-un classifieur 1-NN sur la source transportée. La question : quand cela aide-t-il ?
+**Question.** Does aligning a labelled source onto an unlabelled, shifted target with optimal transport (OT) improve a classifier, and how should the entropic regularisation ε be chosen without target labels?
+**Answer.** On rotated two-moons, OT gains up to **+30.1 ± 3.5 pts** at 60° but hurts below 45° and under target class imbalance; on MNIST → USPS only class-regularised OT helps (**+3.3 ± 2.0 pts balanced accuracy**), and reverse validation systematically picks too small an ε (10 seeds, 95% CIs).
 
-## Installation et utilisation
+Report: [`report/report.pdf`](report/report.pdf) (3 pages).
 
-Python 3.8, sous Linux :
+## Setup
+
+Python 3.12, Linux, with [uv](https://docs.astral.sh/uv/):
 
 ```bash
-python3 -m venv .venv
-.venv/bin/pip install --upgrade pip
-.venv/bin/pip install -r requirements.txt
+uv venv --python 3.12 .venv
+source .venv/bin/activate
+uv pip install -r requirements.txt
 
-.venv/bin/python -m pytest
+pytest                                                   # 53 tests, ~5 s
 
-.venv/bin/python scripts/run_experiment.py configs/moons_rotation.json
-.venv/bin/python scripts/run_experiment.py configs/moons_imbalance.json
-.venv/bin/python scripts/run_experiment.py configs/digits.json   # télécharge MNIST et USPS
-.venv/bin/python scripts/make_figures.py
+python scripts/run_experiment.py configs/moons_rotation.json    # ~1 min on 4 cores
+python scripts/run_experiment.py configs/moons_imbalance.json   # ~1 min
+python scripts/run_experiment.py configs/digits.json            # ~7 min, downloads MNIST and USPS
+python scripts/sensitivity.py       # oracle ε sweep on digits (diagnostic only)
+python scripts/summarize.py         # Markdown tables: mean ± 95% CI, paired gains
+python scripts/make_figures.py      # results/*.png
 ```
 
-Compter jusqu’à 10 minutes par expérience sur un processeur de portable. `--jobs N` règle
-le nombre de processus. Chaque expérience écrit un CSV dans `results/`.
+`--jobs N` sets the number of worker processes. Each experiment writes one CSV in `results/`, one row per (condition, seed, method). Figures and tables are regenerated from these CSVs without recomputing anything.
 
-## Méthodes
+## Methods
 
-| Nom | Description | Hyperparamètres |
+Same 1-NN classifier for every method, trained on the transported source (barycentric mapping). The cost is the squared Euclidean distance divided by its median, so that ε has the same meaning across datasets.
+
+| Name | Method (POT, `ot.da`) | Hyperparameters |
 |---|---|---|
-| `none` | Sans adaptation (référence) | |
-| `emd` | OT exact | |
-| `sinkhorn` | OT avec régularisation entropique | `reg_e` |
-| `sinkhorn_lpl1` | Sinkhorn, avec une pénalité qui utilise les classes source | `reg_e`, `reg_cl` |
+| `none` | No adaptation (baseline) | |
+| `emd` | Exact OT, `EMDTransport` | |
+| `sinkhorn` | Entropic OT, `SinkhornTransport` | `reg_e` (ε) |
+| `sinkhorn_lpl1` | Entropic OT + class-based group-lasso, `SinkhornLpl1Transport` (Courty et al., 2017) | `reg_e`, `reg_cl` |
 
-## Protocole
+## Protocol
 
-- **Aucune étiquette cible n'est utilisée avant la mesure finale.** `DomainSplit` ne contient
-  pas les étiquettes de la cible d'adaptation, et celles de test ne sont lues que dans
-  `evaluate.py`.
-- Les hyperparamètres sont choisis par **validation inverse** : adapter source → cible,
-  pseudo-étiqueter la cible, adapter dans l'autre sens, puis mesurer l'accuracy sur une partie
-  de la source mise de côté.
-- L'ACP des chiffres (50 composantes) est ajustée sur la source et la cible d'adaptation,
-  jamais sur la cible de test.
-- 10 graines par condition ; toutes les méthodes voient les mêmes tirages. Les résultats sont
-  donnés en moyenne ± écart-type.
+- **No target label is used before the final measurement.** `DomainSplit` has no field for the labels of the adaptation target; test labels are read only in `evaluate.py`. A test checks that flipping the test labels does not change the selected hyperparameters.
+- **Hyperparameters are chosen by reverse validation** (Zhong et al., 2010), fixed before running: adapt source → target, pseudo-label the target, adapt back, score on held-out source folds.
+- Digits: MNIST resized to 16×16; 2,000 source images, 1,800 USPS images for adaptation and 1,800 other USPS images for testing; PCA (50 components) fitted on source + adaptation target, never on the test target.
+- **10 seeds** per condition; all methods see the same draws. Every number is a mean with a **Student 95% confidence interval**; gains over the baseline are **paired** confidence intervals (seed by seed).
 
-## Résultats
+## Results
 
-### Deux lunes tournées
+### Rotated two moons
 
-![Accuracy selon l'angle](results/moons_rotation.png)
+![Accuracy vs rotation](results/moons_rotation.png)
 
-- **L'OT aide à partir de 45°** : à 60°, l'accuracy passe de 45 % sans adaptation à 71 %
-  (EMD) et 75 % (Sinkhorn).
-- **Aux petits angles, il n'apporte rien ou dégrade** : à 30°, 94 % sans adaptation contre
-  89 % pour EMD.
-- **Il ne retrouve pas les grandes rotations** : à 90°, toutes les méthodes OT sont vers 50 %,
-  soit le hasard. Le coût quadratique favorise les petits déplacements, pas la rotation.
+| Rotation | none | emd | sinkhorn | sinkhorn_lpl1 |
+|---|---|---|---|---|
+| 15° | 99.1 ± 0.3 | 96.2 ± 0.5 (−2.9 ± 0.7) | 99.0 ± 0.6 (−0.1 ± 0.6) | 98.6 ± 1.0 (−0.5 ± 1.0) |
+| 30° | 93.8 ± 0.9 | 89.1 ± 0.8 (−4.7 ± 0.8) | 90.5 ± 1.4 (−3.4 ± 1.4) | 92.1 ± 2.1 (−1.7 ± 2.2) |
+| 45° | 74.2 ± 2.9 | 80.8 ± 1.1 (+6.6 ± 3.4) | 83.6 ± 1.5 (+9.4 ± 2.3) | 82.7 ± 1.6 (+8.4 ± 2.0) |
+| 60° | 45.1 ± 3.1 | 71.4 ± 0.8 (+26.3 ± 3.7) | **75.2 ± 1.7 (+30.1 ± 3.5)** | 74.9 ± 1.3 (+29.8 ± 3.5) |
+| 90° | 18.0 ± 0.9 | 50.3 ± 1.0 (+32.4 ± 1.5) | 51.6 ± 2.3 (+33.6 ± 2.1) | 52.2 ± 1.6 (+34.2 ± 1.6) |
 
-### Déséquilibre de classes
+Target test accuracy (%), paired gain over `none` in brackets. Full table (0° to 90°): `python scripts/summarize.py moons_rotation`.
 
-![Effet du déséquilibre](results/moons_imbalance.png)
+- **Small shifts (≤ 30°): OT hurts.** EMD loses on every seed at 15° and 30°: matching two independent noisy samples moves points more than the shift itself.
+- **Medium shifts (45°–75°): OT helps a lot**, up to +39 pts at 75°. Sinkhorn is slightly better than EMD, which overfits the sample.
+- **Large shifts (90°): OT is at chance level** (~50%). The quadratic cost favours small displacements, not rotations: half of each moon is sent to the wrong class. (Without adaptation the classes are swapped, hence 18%.)
 
-L'OT transporte toute la masse. Si la source est à 50/50 et la cible à 90/10, une partie de la
-classe 1 est forcément envoyée sur la classe 0. La balanced accuracy de Sinkhorn passe ainsi de
-90 % à 79 %, alors que la référence reste à 93-94 %.
+### Target class imbalance (30° rotation)
+
+![Effect of imbalance](results/moons_imbalance.png)
+
+OT must transport all the mass. With a 50/50 source and a 90/10 target, part of class 1 is necessarily sent onto class 0. Balanced accuracy drops from 90.5 ± 1.4 to 79.2 ± 1.1 for Sinkhorn (−14.2 ± 1.5 pts vs baseline), while the baseline stays at 93–94%.
 
 ### MNIST → USPS
 
-![Accuracy MNIST vers USPS](results/digits.png)
+![MNIST to USPS accuracy](results/digits.png)
 
-| Méthode | Accuracy | Balanced accuracy |
+| Method | Accuracy | Δ vs none | Balanced accuracy | Δ vs none | ε chosen |
+|---|---|---|---|---|---|
+| `none` | 66.8 ± 0.6 | | 63.0 ± 0.6 | | |
+| `emd` | 47.9 ± 1.3 | −18.8 ± 1.4 | 46.3 ± 1.0 | −16.7 ± 1.3 | |
+| `sinkhorn` | 50.7 ± 1.1 | −16.1 ± 0.9 | 49.3 ± 0.9 | −13.7 ± 0.8 | 0.01 (10/10) |
+| `sinkhorn_lpl1` | 67.5 ± 2.0 | +0.8 ± 1.9 | 66.4 ± 1.9 | **+3.3 ± 2.0** | 0.1, `reg_cl` 0.1 (10/10) |
+
+- **Only class-regularised OT helps**, and only in balanced accuracy (+3.3 ± 2.0, better on 8 seeds out of 10); its accuracy gain is not significant.
+- **EMD and Sinkhorn hurt on every seed.** On a diagnostic draw, EMD matches identical digits for only 47% of the mass, while class proportions would allow up to 91%: Euclidean distance between PCA pixel features does not bring the same digit together across domains.
+
+**Reverse validation picks the smallest ε, whatever the grid.** It chose 0.03 when the grid stopped at 0.03; adding 0.01 to the grid, it chose 0.01 on all 10 seeds and Sinkhorn dropped from 56.9 to 50.7%. An oracle sweep (`scripts/sensitivity.py`, which reads test labels and is used for diagnosis only) shows that the reverse-validation score and test accuracy move in opposite directions:
+
+| ε | Reverse-validation score | Test accuracy (oracle) |
 |---|---|---|
-| `none` | 66,8 ± 0,8 % | 63,0 ± 0,9 % |
-| `emd` | 47,9 ± 1,9 % | 46,3 ± 1,4 % |
-| `sinkhorn` | 56,9 ± 1,8 % | 55,4 ± 1,8 % |
-| `sinkhorn_lpl1` | 67,5 ± 2,7 % | 66,4 ± 2,6 % |
+| 0.01 | 76.0 ± 0.8 | 50.7 ± 1.1 |
+| 0.03 | 72.9 ± 0.7 | 56.9 ± 1.3 |
+| 0.1 | 64.6 ± 0.9 | **65.0 ± 1.4** |
+| 0.3 | 47.2 ± 2.0 | 61.6 ± 2.3 |
+| 1.0 | 34.2 ± 1.8 | 49.4 ± 1.7 |
 
-- **EMD et Sinkhorn dégradent le score sur les 10 graines.**
-- **`sinkhorn_lpl1` fait jeu égal en accuracy** : moins de 1 point de gain moyen, mieux sur 6 graines
-  sur 10. Le gain est plus visible en balanced accuracy (+3,4 points).
-- Sur un tirage de diagnostic, EMD n'associe des chiffres identiques que pour 47 % de la masse.
-  Les proportions de classes permettraient jusqu'à 91 % : le déséquilibre n'explique donc
-  qu'une petite partie de l'échec. La distance entre pixels après ACP rapproche mal les mêmes
-  chiffres d'un domaine à l'autre.
+A sharp plan (small ε) is nearly a permutation, so the round trip source → target → source is easy to invert and scores well, even when the matching is wrong. And even the oracle ε stays below the baseline (65.0 vs 66.8).
 
-## Limites
+## Limitations
 
-- La validation inverse choisit toujours `reg_e = 0.03` pour Sinkhorn sur les chiffres, la plus
-  petite valeur de la grille. Sur un tirage de mise au point, `0.1` donnait un meilleur score
-  de test (64 % contre 58 %), toujours sous la référence de ce tirage (66 %).
-- Les chiffres MNIST restent plus petits que ceux d'USPS après la réduction en 16×16 (marge
-  autour du chiffre). Cette différence fait partie du décalage et n'est pas corrigée.
-- Un seul classifieur (1-NN) et une seule représentation (ACP des pixels) sont testés.
+- Reverse validation is biased towards small ε on digits (above) and can be fooled by a class swap that the return trip swaps back (large rotations). On moons, `reg_cl` is also chosen at the lowest value of its grid (0.01) in most seeds.
+- MNIST digits stay smaller than USPS digits after resizing to 16×16 (MNIST has a margin around the digit). This is part of the shift and is not corrected.
+- One classifier (1-NN) and one representation (PCA of pixels). Features from a CNN trained on MNIST would likely make OT more useful.
 
-## Organisation
+## Layout
 
 ```
-configs/                  une expérience par fichier JSON
-scripts/run_experiment.py lance une expérience -> results/*.csv
-scripts/make_figures.py   figures -> results/*.png
-src/otda/data.py          lunes tournées, MNIST/USPS
-src/otda/features.py      ACP commune
-src/otda/adapt.py         transport et choix des hyperparamètres
-src/otda/evaluate.py      mesure sur la cible de test
-tests/                    tests pytest
+configs/                    one JSON file per experiment (grids written before running)
+scripts/run_experiment.py   runs an experiment -> results/*.csv
+scripts/summarize.py        Markdown tables with 95% CIs and paired gains
+scripts/sensitivity.py      oracle ε sweep on digits (diagnostic only)
+scripts/make_figures.py     figures -> results/*.png
+src/otda/data.py            rotated two moons, MNIST/USPS
+src/otda/features.py        shared PCA
+src/otda/adapt.py           transport and hyperparameter selection
+src/otda/evaluate.py        measurement on the target test set
+src/otda/stats.py           Student and paired confidence intervals
+tests/                      pytest
+report/                     report (Typst source and PDF)
 ```
+
+## References
+
+- N. Courty, R. Flamary, D. Tuia, A. Rakotomamonjy. *Optimal Transport for Domain Adaptation.* IEEE TPAMI, 2017.
+- R. Flamary et al. *POT: Python Optimal Transport.* JMLR, 2021.
+- G. Peyré, M. Cuturi. *Computational Optimal Transport.* Foundations and Trends in ML, 2019.
+- E. Zhong et al. *Cross Validation Framework to Choose amongst Models and Datasets for Transfer Learning.* ECML PKDD, 2010.
